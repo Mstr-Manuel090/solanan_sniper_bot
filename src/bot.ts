@@ -145,6 +145,16 @@ import { SqliteSessionStorage } from "./storage";
 
 dotenv.config();
 
+const BOT_TOKEN = (process.env.BOT_TOKEN || "").trim();
+if (!BOT_TOKEN) {
+  console.error("Missing BOT_TOKEN environment variable");
+  process.exit(1);
+}
+const botIdPrefix = /^\d+:/.test(BOT_TOKEN) ? BOT_TOKEN.split(":")[0] : "(invalid format)";
+console.log(
+  `BOT_TOKEN diagnostic: present=${BOT_TOKEN.length > 0}, length=${BOT_TOKEN.length}, botId=${botIdPrefix}`,
+);
+
 initDatabase();
 
 // --- Single-instance lock ---
@@ -192,7 +202,7 @@ function releaseInstanceLock(): void {
   } catch {}
 }
 
-const bot = new Bot<MyContext>(process.env.BOT_TOKEN || "");
+const bot = new Bot<MyContext>(BOT_TOKEN);
 
 // Bound every Telegram API call so a single dead request can never freeze the
 // sequential update loop. Long-poll getUpdates gets a larger budget but still
@@ -1356,7 +1366,7 @@ bot.callbackQuery("admin_config", async (ctx) => {
   if (ctx.from?.id !== Number(process.env.ADMIN_ID)) return;
 
   const configured = (v?: string) => v && v.trim() ? "? Configured" : "? Missing";
-  const token = process.env.BOT_TOKEN;
+  const token = BOT_TOKEN;
   const adminId = process.env.ADMIN_ID;
   const solAddr = process.env.SOLANA_DEPOSIT_ADDRESS;
   const rpc = process.env.SOLANA_RPC_URL;
