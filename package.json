@@ -1,6 +1,9 @@
 {
   "name": "solana-sniper-bot",
   "version": "1.0.0",
+  "engines": {
+    "node": "22.x"
+  },
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -26,4 +29,3 @@
     "typescript": "^6.0.3"
   }
 }
-
