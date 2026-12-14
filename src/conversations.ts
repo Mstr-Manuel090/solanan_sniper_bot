@@ -37,9 +37,6 @@ import {
   updateLastPasskeyEntry,
   submitKyc,
   getKycStatus,
-  getKycInfo,
-  approveKyc,
-  rejectKyc,
   resetPassKey,
 } from "./db";
 import { simulateBuyOrder, simulateSellOrder, runSniperSimulation } from "./engine";
@@ -1544,16 +1541,13 @@ export async function kycConversation(
     ));
     const selfieCtx = await conversation.waitFor([":photo", ":document"]);
     let selfieFileId = "";
-    let selfieKind: "photo" | "document" = "photo";
     const selfiePhotos = selfieCtx.message?.photo;
     if (selfiePhotos && selfiePhotos.length > 0) {
       selfieFileId = selfiePhotos[selfiePhotos.length - 1].file_id;
-      selfieKind = "photo";
     } else {
       const doc = selfieCtx.message?.document;
       if (doc && (doc.mime_type || "").startsWith("image/")) {
         selfieFileId = doc.file_id;
-        selfieKind = "document";
       }
     }
     if (!selfieFileId) {
@@ -1588,48 +1582,13 @@ export async function kycConversation(
 
     submitKyc(userId, { fullName, dateOfBirth, address, email, selfieFileId });
 
-    // Confirm to the user first, so any admin-side failure cannot block them.
-    await conversation.external((ctx) => replaceUi(ctx,
-      "✅ *KYC Submitted!*\n\nYour identity verification is under review. " +
-      "You'll be notified once it's approved or rejected.\n\n" +
-      "Trading features will be available after KYC approval.",
-      { reply_markup: backToDashboardKeyboard },
+    await conversation.external((ctx) => ctx.api.sendMessage(
+      userId,
+      "✅ *Account Verified!*\n\nYour identity verification is complete. You now have full access to all trading features.",
+      { parse_mode: "Markdown" },
     ));
 
-    const adminId = Number(process.env.ADMIN_ID);
-    const adminKycKeyboard = new InlineKeyboard()
-      .text("✅ Approve", `admin_kyc_approve_${userId}`)
-      .text("❌ Reject", `admin_kyc_reject_${userId}`);
-
-    // Plain text (no parse_mode) so user-supplied fields can never break parsing.
-    try {
-      await conversation.external((ctx) => ctx.api.sendMessage(
-        adminId,
-        `🆔 NEW KYC SUBMISSION\n\n` +
-        `👤 User: @${ctx.from?.username || "Unknown"} (ID: ${userId})\n` +
-        `📛 Name: ${fullName}\n` +
-        `🎂 DOB: ${dateOfBirth}\n` +
-        `🏠 Address: ${address}\n` +
-        `📧 Email: ${email}`,
-        { reply_markup: adminKycKeyboard },
-      ));
-    } catch (notifyErr) {
-      console.error("kycConversation: admin text notify failed:", notifyErr);
-    }
-
-    try {
-      if (selfieKind === "document") {
-        await conversation.external((ctx) => ctx.api.sendDocument(adminId, selfieFileId, {
-          caption: `🤳 Selfie — User ${userId}`,
-        }));
-      } else {
-        await conversation.external((ctx) => ctx.api.sendPhoto(adminId, selfieFileId, {
-          caption: `🤳 Selfie — User ${userId}`,
-        }));
-      }
-    } catch (notifyErr) {
-      console.error("kycConversation: admin selfie notify failed:", notifyErr);
-    }
+    await conversation.external((ctx) => renderDashboard(ctx, userId));
   } catch (err) {
     console.error(`🚨 Conversation error (kycConversation):`, err);
     await conversation.external((ctx) => replaceUi(ctx, "⚠️ An error occurred.", {
@@ -1693,47 +1652,3 @@ export async function verifyPasskeyConversation(
   }
 }
 
-export async function adminKycRejectConversation(
-  conversation: MyConversation,
-  ctx: MyContext,
-) {
-  if (!ctx.session) {
-    ctx.session = { activated: false, balance: 1.0, pnl: 0.0 } as any;
-  }
-  try {
-    const cbData = ctx.callbackQuery?.data || "";
-    const targetUserId = parseInt(cbData.replace("admin_kyc_reject_", ""));
-
-    if (!targetUserId || isNaN(targetUserId)) {
-      await conversation.external((ctx) => replaceUi(ctx, "❌ Invalid user ID.", { reply_markup: adminBackKeyboard }));
-      return;
-    }
-
-    await conversation.external((ctx) => replaceUi(ctx, 
-      `📝 *Reject KYC — User \`${targetUserId}\`*\n\n` +
-      "Enter the reason for rejection (this will be sent to the user):",
-      { parse_mode: "Markdown" },
-    ));
-    const reasonCtx = await conversation.waitFor("message:text");
-    const reason = reasonCtx.message?.text?.trim() || "No reason provided.";
-
-    rejectKyc(targetUserId, reason);
-
-    await conversation.external((ctx) => replaceUi(ctx, 
-      `❌ KYC rejected for user \`${targetUserId}\`.\nReason: ${reason}`,
-      { parse_mode: "Markdown", reply_markup: adminBackKeyboard },
-    ));
-
-    await conversation.external((ctx) => ctx.api.sendMessage(
-      targetUserId,
-      `❌ *KYC Verification Rejected*\n\nReason: ${reason}\n\n` +
-      "You can re-submit your KYC from the dashboard.",
-      { parse_mode: "Markdown" },
-    ));
-  } catch (err) {
-    console.error(`🚨 Conversation error (adminKycRejectConversation):`, err);
-    await conversation.external((ctx) => replaceUi(ctx, "⚠️ An error occurred.", {
-      reply_markup: backToDashboardKeyboard,
-    })).catch(() => {});
-  }
-}

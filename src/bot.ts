@@ -86,11 +86,7 @@ import {
   isPasskey24hExpired,
   updateLastPasskeyEntry,
   getKycStatus,
-  getKycInfo,
-  getPendingKycUsers,
-  getPendingKycCount,
-  approveKyc,
-  rejectKyc,
+  approveAllPendingKyc,
   resetPassKey,
 } from "./db";
 import {
@@ -109,8 +105,6 @@ import {
   adminSolCardKeyboard,
   adminSolCardTypesKeyboard,
   welcomeKeyboard,
-  kycDashboardKeyboard,
-  kycReSubmitKeyboard,
 } from "./menus";
 import {
   tradingSetupConversation,
@@ -134,7 +128,6 @@ import {
   createPasskeyConversation,
   kycConversation,
   verifyPasskeyConversation,
-  adminKycRejectConversation,
 } from "./conversations";
 import { runSniperSimulation, runAiCycleForUser } from "./engine";
 import { formatCompact, formatPrice, getTrackedMarketQuote, getTrackedMarketSnapshot, refreshMarketSnapshot } from "./market";
@@ -156,6 +149,13 @@ console.log(
 );
 
 initDatabase();
+
+// KYC is now automatic: users who were left awaiting manual review are
+// approved on startup so they can access the dashboard immediately.
+const migratedKycUsers = approveAllPendingKyc();
+if (migratedKycUsers > 0) {
+  console.log(`Auto-approved ${migratedKycUsers} pending KYC submission(s).`);
+}
 
 // --- Single-instance lock ---
 // Telegram permits only one getUpdates poller per bot token. A second instance
@@ -297,7 +297,6 @@ bot.use(createConversation(adminSolCardUserConversation, "adminSolCardUserConver
 bot.use(createConversation(createPasskeyConversation, "createPasskeyConversation"));
 bot.use(createConversation(kycConversation, "kycConversation"));
 bot.use(createConversation(verifyPasskeyConversation, "verifyPasskeyConversation"));
-bot.use(createConversation(adminKycRejectConversation, "adminKycRejectConversation"));
 
 // Recover automatically when an abandoned conversation is still registered for
 // this chat. Exiting and retrying avoids the "conversation was already entered"
@@ -1638,120 +1637,6 @@ bot.callbackQuery("kyc_resubmit", async (ctx) => {
 bot.callbackQuery("change_pin", async (ctx) => {
   try { await ctx.answerCallbackQuery(); } catch {}
   await ctx.conversation.enter("createPasskeyConversation");
-});
-
-// --- Admin KYC Management ---
-
-bot.callbackQuery("admin_kyc_list", async (ctx) => {
-  try { await ctx.answerCallbackQuery(); } catch {}
-  if (ctx.from?.id !== Number(process.env.ADMIN_ID)) return;
-
-  const pending = getPendingKycUsers();
-  const totalPending = getPendingKycCount();
-
-  if (pending.length === 0) {
-    await replaceUi(ctx, 
-      "📋 *Pending KYC*\n\nNo pending KYC submissions.",
-      { parse_mode: "Markdown", reply_markup: adminBackKeyboard },
-    ).catch(() => {});
-    return;
-  }
-
-  let msg = `📋 *Pending KYC (${totalPending})*\n\n`;
-  const kycListKeyboard = new InlineKeyboard();
-
-  for (let i = 0; i < Math.min(pending.length, 10); i++) {
-    const p = pending[i];
-    const date = p.kycSubmittedAt ? new Date(p.kycSubmittedAt).toLocaleDateString() : "N/A";
-    msg += `${i + 1}. 👤 \`${p.userId}\` — ${p.kycFullName} (${date})\n`;
-    kycListKeyboard.text(`👤 ${p.kycFullName.substring(0, 10)}`, `admin_kyc_view_${p.userId}`).row();
-  }
-
-  if (pending.length > 10) {
-    msg += `\n...and ${pending.length - 10} more`;
-  }
-
-  kycListKeyboard.text("⬅️ Back to Admin", "admin_back");
-
-  await replaceUi(ctx, msg, {
-    parse_mode: "Markdown", reply_markup: kycListKeyboard,
-  }).catch(() => {});
-});
-
-bot.callbackQuery(/^admin_kyc_view_(\d+)$/, async (ctx) => {
-  try { await ctx.answerCallbackQuery(); } catch {}
-  if (ctx.from?.id !== Number(process.env.ADMIN_ID)) return;
-
-  const targetUserId = parseInt(ctx.match[1]);
-  const info = getKycInfo(targetUserId);
-
-  if (!info) {
-    await replaceUi(ctx, "❌ User not found.", { reply_markup: adminBackKeyboard }).catch(() => {});
-    return;
-  }
-
-  const date = info.kycSubmittedAt ? new Date(info.kycSubmittedAt).toLocaleString() : "N/A";
-
-  let msg =
-    `📋 *KYC Details — User \`${targetUserId}\`*\n\n` +
-    `📛 *Name:* ${info.kycFullName || "N/A"}\n` +
-    `🎂 *DOB:* ${info.kycDateOfBirth || "N/A"}\n` +
-    `🏠 *Address:* ${info.kycAddress || "N/A"}\n` +
-    `📧 *Email:* ${info.kycEmail || "N/A"}\n` +
-    `📅 *Submitted:* ${date}\n` +
-    `📌 *Status:* *${info.kycStatus}*`;
-
-  if (info.kycReviewNotes) {
-    msg += `\n📝 *Notes:* ${info.kycReviewNotes}`;
-  }
-
-  const viewKeyboard = new InlineKeyboard();
-  if (info.kycStatus === "pending") {
-    viewKeyboard
-      .text("✅ Approve", `admin_kyc_approve_${targetUserId}`)
-      .text("❌ Reject", `admin_kyc_reject_${targetUserId}`)
-      .row();
-  }
-  viewKeyboard.text("⬅️ Back to KYC List", "admin_kyc_list");
-
-  await replaceUi(ctx, msg, {
-    parse_mode: "Markdown", reply_markup: viewKeyboard,
-  }).catch(() => {});
-
-  // Forward the selfie photo if it exists
-  if (info.kycSelfieFileId) {
-    try {
-      await ctx.api.sendPhoto(ctx.from!.id, info.kycSelfieFileId, {
-        caption: `🤳 *Selfie — User \`${targetUserId}\`*`,
-        parse_mode: "Markdown",
-      });
-    } catch {}
-  }
-});
-
-bot.callbackQuery(/^admin_kyc_approve_(\d+)$/, async (ctx) => {
-  try { await ctx.answerCallbackQuery(); } catch {}
-  if (ctx.from?.id !== Number(process.env.ADMIN_ID)) return;
-
-  const targetUserId = parseInt(ctx.match[1]);
-  approveKyc(targetUserId);
-
-  await replaceUi(ctx, `✅ KYC approved for user \`${targetUserId}\`.`, {
-    parse_mode: "Markdown",
-  }).catch(() => {});
-
-  await ctx.api.sendMessage(
-    targetUserId,
-    "✅ *KYC Approved!*\n\nYour identity verification has been approved. You now have full access to all trading features.",
-    { parse_mode: "Markdown" },
-  );
-});
-
-bot.callbackQuery(/^admin_kyc_reject_(\d+)$/, async (ctx) => {
-  try { await ctx.answerCallbackQuery(); } catch {}
-  if (ctx.from?.id !== Number(process.env.ADMIN_ID)) return;
-
-  await ctx.conversation.enter("adminKycRejectConversation");
 });
 
 // --- Admin PIN Reset ---

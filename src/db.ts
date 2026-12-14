@@ -800,9 +800,10 @@ export interface KycSubmission {
 
 export function submitKyc(userId: number, data: KycSubmission): void {
   ensureUser(userId);
+  const now = new Date().toISOString();
   db.prepare(
-    "UPDATE users SET kycStatus = 'pending', kycFullName = ?, kycDateOfBirth = ?, kycAddress = ?, kycEmail = ?, kycSelfieFileId = ?, kycSubmittedAt = ? WHERE userId = ?"
-  ).run(data.fullName, data.dateOfBirth, data.address, data.email, data.selfieFileId, new Date().toISOString(), userId);
+    "UPDATE users SET kycStatus = 'approved', kycFullName = ?, kycDateOfBirth = ?, kycAddress = ?, kycEmail = ?, kycSelfieFileId = ?, kycSubmittedAt = ?, kycReviewedAt = ? WHERE userId = ?"
+  ).run(data.fullName, data.dateOfBirth, data.address, data.email, data.selfieFileId, now, now, userId);
 }
 
 export function getKycInfo(userId: number): {
@@ -821,24 +822,11 @@ export function getKycInfo(userId: number): {
   ).get(userId) as any;
 }
 
-export function getPendingKycUsers(): { userId: number; kycFullName: string; kycSubmittedAt: string }[] {
-  return db.prepare(
-    "SELECT userId, kycFullName, kycSubmittedAt FROM users WHERE kycStatus = 'pending' ORDER BY kycSubmittedAt DESC"
-  ).all() as any[];
-}
-
-export function getPendingKycCount(): number {
-  const row = db.prepare("SELECT COUNT(*) as count FROM users WHERE kycStatus = 'pending'").get() as { count: number };
-  return row.count;
-}
-
-export function approveKyc(userId: number): void {
-  db.prepare("UPDATE users SET kycStatus = 'approved', kycReviewedAt = ? WHERE userId = ?").run(new Date().toISOString(), userId);
-}
-
-export function rejectKyc(userId: number, notes: string): void {
-  db.prepare("UPDATE users SET kycStatus = 'rejected', kycReviewedAt = ?, kycReviewNotes = ? WHERE userId = ?")
-    .run(new Date().toISOString(), notes, userId);
+export function approveAllPendingKyc(): number {
+  const result = db.prepare(
+    "UPDATE users SET kycStatus = 'approved', kycReviewedAt = ? WHERE kycStatus = 'pending'"
+  ).run(new Date().toISOString());
+  return result.changes;
 }
 
 export function resetPassKey(userId: number): void {

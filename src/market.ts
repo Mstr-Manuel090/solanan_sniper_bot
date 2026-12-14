@@ -62,7 +62,6 @@ const APPROVAL_PREFIXES = [
   "admin_approve_", "admin_deny_",
   "approve_dep_", "deny_dep_",
   "approve_prem_", "deny_prem_",
-  "admin_kyc_approve_", "admin_kyc_reject_",
   "solcard_approve_", "solcard_deny_",
   "admin_withdraw_approve_", "admin_withdraw_deny_",
 ];
